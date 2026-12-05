@@ -1,0 +1,74 @@
+{
+  "name": "addongo",
+  "version": "1.0.0",
+  "description": "Make your Next.js app multilingual: set up next-intl, move hard-coded texts into messages, translate the missing keys with DeepL, OpenAI, a local Ollama model or Addongo.",
+  "license": "MIT",
+  "author": "Addongo (https://addongo.com)",
+  "homepage": "https://addongo.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/addongo/cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/addongo/cli/issues"
+  },
+  "keywords": [
+    "i18n",
+    "next-intl",
+    "nextjs",
+    "app-router",
+    "translation",
+    "localization",
+    "cli",
+    "deepl",
+    "openai",
+    "ollama"
+  ],
+  "main": "release/index.js",
+  "bin": {
+    "addongo": "release/index.js"
+  },
+  "files": [
+    "release",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "clean": "rimraf release",
+    "minify": "node scripts/minify-release.cjs",
+    "release": "npm run clean && npm run build && npm run minify",
+    "prepack": "npm run release",
+    "start": "ts-node src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "jest",
+    "test:coverage": "jest --coverage"
+  },
+  "dependencies": {
+    "@babel/generator": "^7.28.0",
+    "@babel/parser": "^7.28.0",
+    "@babel/traverse": "^7.28.0",
+    "@babel/types": "^7.28.1",
+    "@inquirer/prompts": "^7.10.1",
+    "chalk": "^4.1.2",
+    "dotenv": "^17.2.0",
+    "fs-extra": "^11.3.0",
+    "prettier": "^3.6.2"
+  },
+  "devDependencies": {
+    "@types/babel__generator": "^7.27.0",
+    "@types/babel__traverse": "^7.28.0",
+    "@types/fs-extra": "^11.0.4",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^20.19.9",
+    "jest": "^30.0.5",
+    "rimraf": "^5.0.10",
+    "terser": "^5.51.2",
+    "ts-jest": "^29.4.0",
+    "ts-node": "^10.9.2",
+    "typescript": "5.8.3"
+  }
+}

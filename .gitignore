@@ -1,0 +1,11 @@
+node_modules/
+release/
+coverage/
+*.tgz
+*.tmp
+.env
+.env.*
+!.env.example
+.aider*
+.claude/
+.claude/settings.local.json

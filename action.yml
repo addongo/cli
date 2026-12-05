@@ -1,0 +1,74 @@
+name: Addongo i18n
+description: Keep a next-intl app translated. Fails a pull request whose texts are not extracted or translated, or opens a pull request with the missing translations.
+author: Addongo
+branding:
+  icon: globe
+  color: blue
+
+inputs:
+  mode:
+    description: "check: fail when texts are hard-coded or translations are missing. translate: translate the missing keys and open a pull request."
+    default: check
+  scan-path:
+    description: Folder checked for hard-coded texts (check mode). Empty to skip.
+    default: ""
+  to:
+    description: Target languages, e.g. "fr,de". Default every messages/<locale>.json.
+    default: ""
+  engine:
+    description: deepl, openai, ollama or addongo. Default the engine whose key is set.
+    default: ""
+  working-directory:
+    description: Folder of the Next.js app.
+    default: "."
+  version:
+    description: Version of the addongo CLI.
+    default: "1"
+  branch:
+    description: Branch of the pull request (translate mode).
+    default: addongo/translations
+  token:
+    description: Token that opens the pull request (translate mode).
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check texts and translations
+      if: inputs.mode == 'check'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SCAN_PATH: ${{ inputs.scan-path }}
+        CLI: addongo@${{ inputs.version }}
+      run: |
+        if [ -n "$SCAN_PATH" ]; then npx --yes "$CLI" scan "$SCAN_PATH" --strict --dry-run; fi
+        npx --yes "$CLI" status --check
+
+    - name: Translate the missing keys
+      if: inputs.mode == 'translate'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TO: ${{ inputs.to }}
+        ENGINE: ${{ inputs.engine }}
+        CLI: addongo@${{ inputs.version }}
+      run: |
+        args=(translate --yes)
+        if [ -n "$TO" ]; then args+=(--to "$TO"); fi
+        if [ -n "$ENGINE" ]; then args+=(--engine "$ENGINE"); fi
+        npx --yes "$CLI" "${args[@]}"
+
+    - name: Open the pull request
+      if: inputs.mode == 'translate'
+      uses: peter-evans/create-pull-request@v7
+      with:
+        token: ${{ inputs.token }}
+        branch: ${{ inputs.branch }}
+        commit-message: "i18n: translate missing keys"
+        title: "i18n: translate missing keys"
+        body: |
+          Missing keys translated by [addongo](https://github.com/addongo/cli). Only new or changed keys were sent to the engine; variables, plurals and tags were checked against the source.
+          Review the wording, then merge.
+        add-paths: ${{ inputs.working-directory }}/**/*.json
+        delete-branch: true
