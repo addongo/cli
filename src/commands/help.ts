@@ -48,7 +48,8 @@ Options
 
   translate: `${b('addongo translate')} — translate messages/<source>.json into the other languages
 
-Only missing keys are translated (use --force to redo everything); obsolete keys are removed.
+Only missing keys, and keys whose source text changed, are translated (use --force to redo everything);
+obsolete keys are removed. messages/.addongo.json remembers the source texts: commit it.
 Variables, plurals ({count, plural, …}) and tags (<b>…</b>) are preserved. Names stay as written:
 the site, brand, company and people names found in the messages, plus --keep.
 
@@ -69,12 +70,21 @@ Engines (your own key is free and unlimited on our side)
   ollama    a model on your machine, nothing leaves it: OLLAMA_TRANSLATION_MODEL (default qwen2.5:7b), OLLAMA_HOST
   addongo   TRANSLATION_API_KEY from https://addongo.com — open translation models hosted by Addongo, no other account needed`,
 
+  check: `${b('addongo check')} <url> — find the language problems of a live site, whatever it is built with
+
+Reads the page and its other languages as a crawler does (no JavaScript) and reports: wrong or missing
+<html lang>, missing or invalid hreflang tags, canonical pointing to another language, titles and texts
+left in the first language, pages with almost no text in the HTML. No account, nothing to install on the site.
+
+Options
+  --strict             exit with an error when a problem marked with a cross is found (for CI)`,
+
   status: `${b('addongo status')} — check your API key, quota and translation progress
 
 Options
   --from <locale>      source language (default: defaultLocale of i18n/routing.ts)
   --dir <folder>       messages folder
-  --check              exit with an error when translations are missing (for CI)`,
+  --check              exit with an error when translations are missing or outdated (for CI)`,
 };
 
 export function showHelp(command?: string): void {
@@ -92,6 +102,7 @@ ${b('Commands')}
   init         set up next-intl in your project
   scan         move the texts of your pages and components into messages/<locale>.json
   translate    translate the messages into your other languages
+  check        find the language problems of a live site: ${d('addongo check example.com')}
   status       API key, quota and translation progress
   help         this help; ${d('addongo help <command>')} for details
   version      installed version

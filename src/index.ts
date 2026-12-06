@@ -2,6 +2,7 @@
 import { config as loadDotenv } from 'dotenv';
 import path from 'path';
 import { parseArgs } from 'util';
+import { runCheck } from './commands/check';
 import { COMMAND_HELP, showHelp } from './commands/help';
 import { runInit } from './commands/init';
 import { runScan } from './commands/scan';
@@ -78,6 +79,11 @@ async function main(argv: string[]): Promise<void> {
       const { values } = parse(rest, { from: { type: 'string' }, to: { type: 'string' }, engine: { type: 'string' }, force: { type: 'boolean' }, keep: { type: 'string' } });
       if (values.help) return showHelp('translate');
       return runTranslate({ from: values.from, to: values.to, engine: values.engine, dir: values.dir, force: values.force, keep: values.keep, dryRun: values['dry-run'], yes: values.yes });
+    }
+    case 'check': {
+      const { values, positionals } = parse(rest, { strict: { type: 'boolean' } });
+      if (values.help) return showHelp('check');
+      return runCheck({ url: positionals[0], strict: values.strict });
     }
     case 'status': {
       const { values } = parse(rest, { from: { type: 'string' }, check: { type: 'boolean' } });

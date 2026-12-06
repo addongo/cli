@@ -438,6 +438,11 @@ function usedAsValue(node: NodePath, depth = 0): boolean {
   return false;
 }
 
+/** A string written over several lines in code is an AI prompt, a script or a template, not an interface text. */
+const isPromptText = (node: t.Node | null | undefined): boolean =>
+  (t.isTemplateLiteral(node) || t.isStringLiteral(node)) && !!node.loc && node.loc.end.line - node.loc.start.line >= 3;
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 80);
+
 // ── Constants (module level) ──────────────────────────────────────────
 
 interface DataContext {
@@ -1011,11 +1016,18 @@ export function transformFile(file: string, entry: ParsedFile, ctx: ProjectConte
     return info;
   };
 
+  const sourceLines = entry.source.split('\n');
+  const ignoredFile = /\/[/*].*addongo-ignore-file\b/.test(entry.source);
+  /** `addongo-ignore` in a comment on the line or the line above: a reported text that is not for users. */
+  const lineIgnored = (line: number): boolean => ignoredFile || [line - 1, line - 2].some((index) => /\/[/*].*addongo-ignore\b/.test(sourceLines[index] ?? ''));
+
   const leftover = (node: NodePath | t.Node, text: string, reason: string): void => {
     const raw = 'node' in node ? node.node : node;
     if (reported.has(raw)) return;
     reported.add(raw);
-    result.leftovers.push({ line: raw.loc?.start.line ?? 0, text: text.slice(0, 80), reason });
+    const line = raw.loc?.start.line ?? 0;
+    if (isPromptText(raw) || lineIgnored(line)) return;
+    result.leftovers.push({ line, text: oneLine(text), reason });
   };
 
   /** Function providing `t` for this node, or null when `t` cannot be used here (with a leftover). */
@@ -1084,7 +1096,7 @@ export function transformFile(file: string, entry: ParsedFile, ctx: ProjectConte
       } else {
         const reason = ctx.analysis.blockers.get(id) ?? 'not converted';
         const preview = staticString(candidate.declarator.init) ?? candidate.name;
-        result.leftovers.push({ line: candidate.line, text: preview, reason: `constant ${candidate.name} kept: ${reason}` });
+        if (!isPromptText(candidate.declarator.init) && !lineIgnored(candidate.line)) result.leftovers.push({ line: candidate.line, text: oneLine(preview), reason: `constant ${candidate.name} kept: ${reason}` });
       }
     }
   }

@@ -5,12 +5,13 @@ import { apiBase, apiKey, fetchQuota } from '../core/addongo';
 import { readJsonObject } from '../core/files';
 import { CliError, fmt, log } from '../core/log';
 import { findMessagesDir, listLocales, readRouting } from '../core/project';
+import { readLock, staleLeaves } from '../translate/lock';
 import { collectLeaves, missingLeaves, obsoleteCount, pathLabel } from '../translate/plan';
 
 export interface StatusOptions {
   from?: string;
   dir?: string;
-  /** Exit with code 1 when a translation is missing (for CI). */
+  /** Exit with code 1 when a translation is missing or outdated (for CI). */
   check?: boolean;
 }
 
@@ -49,22 +50,28 @@ export async function runStatus(options: StatusOptions): Promise<void> {
   const total = collectLeaves(source).filter((leaf) => leaf.text.trim()).length;
   log.info(`  Messages      ${fmt.path(relDir)} — source ${chalk.bold(from)}, ${total} key(s)\n`);
 
+  const lock = await readLock(dir);
   let missingTotal = 0;
+  let staleTotal = 0;
   for (const locale of locales.filter((item) => item !== from)) {
     const file = path.join(dir, `${locale}.json`);
     const target = (await fs.pathExists(file)) ? await readJsonObject(file) : undefined;
     const missing = missingLeaves(source, target, false);
     const obsolete = obsoleteCount(source, target);
     missingTotal += missing.length;
+    const stale = staleLeaves(source, target, lock[locale]);
+    staleTotal += stale.length;
     const done = total ? Math.round(((total - missing.length) / total) * 100) : 100;
     const color = missing.length === 0 ? chalk.green : done >= 80 ? chalk.yellow : chalk.red;
-    const extra = obsolete ? chalk.dim(` · ${obsolete} obsolete`) : '';
+    const outdated = stale.length ? chalk.yellow(` · ${stale.length} outdated (source text changed)`) : '';
+    const extra = outdated + (obsolete ? chalk.dim(` · ${obsolete} obsolete`) : '');
     log.info(`  ${chalk.bold(locale.padEnd(8))} ${color(`${String(done).padStart(3)}%`)}  ${missing.length ? `${missing.length} missing` : 'complete'}${extra}`);
-    if (options.check) for (const leaf of missing.slice(0, 10)) log.dim(`             ${pathLabel(leaf.path)}`);
+    if (options.check) for (const leaf of [...missing, ...stale].slice(0, 10)) log.dim(`             ${pathLabel(leaf.path)}`);
   }
 
-  if (missingTotal > 0) {
-    log.info(`\n  Run ${fmt.code('addongo translate')} to fill the ${missingTotal} missing translation(s).`);
-    if (options.check) throw new CliError(`${missingTotal} translation(s) missing.`);
+  if (missingTotal + staleTotal > 0) {
+    const summary = [missingTotal && `${missingTotal} missing`, staleTotal && `${staleTotal} outdated`].filter(Boolean).join(' and ');
+    log.info(`\n  Run ${fmt.code('addongo translate')} for the ${summary} translation(s).`);
+    if (options.check) throw new CliError(`${summary} translation(s).`);
   }
 }

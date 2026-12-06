@@ -69,6 +69,8 @@ async function chooseEntries(entries: string[]): Promise<string[]> {
   const components = ['components', 'app'].flatMap((dir) => listSourceFiles(path.resolve(root, dir))).filter((file) => /\.[jt]sx$/.test(file) && !pages.includes(file));
   if (pages.length + components.length === 0) throw new CliError('No page or component found.', 'Give a file or folder: addongo scan src/app/[locale]/page.tsx');
 
+  if (!isInteractive() && pages.length > 0) return listSourceFiles(appDir); // CI: the whole app, like `addongo scan <app folder>`
+
   const whole = '__all__';
   const choice = await askChoice<string>(
     'What should be scanned? (imported components are scanned too)',

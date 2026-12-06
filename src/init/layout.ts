@@ -47,7 +47,7 @@ function findElement(node: t.Node, name: string): t.JSXElement | null {
  * relative imports are fixed, <html lang> uses the current locale, <body> content is wrapped in
  * NextIntlClientProvider and generateStaticParams is added. Returns null if the layout has an unusual shape.
  */
-export function convertRootLayout(source: string, oldFile: string, newFile: string, routingFile: string): string | null {
+export function convertRootLayout(source: string, oldFile: string, newFile: string, routingFile: string, fromParams = false): string | null {
   let ast: t.File;
   try {
     ast = parse(source, { sourceType: 'module', plugins: ['jsx', 'typescript'] });
@@ -95,14 +95,30 @@ export function convertRootLayout(source: string, oldFile: string, newFile: stri
     body.children = [t.jsxText('\n'), t.jsxElement(t.jsxOpeningElement(provider, []), t.jsxClosingElement(t.jsxIdentifier('NextIntlClientProvider')), body.children), t.jsxText('\n')];
   }
 
-  // const locale = await getLocale();
   fn.async = true;
+  const prepend = (statements: t.Statement[]): void => {
+    if (t.isBlockStatement(fn!.body)) fn!.body.body.unshift(...statements);
+    else fn!.body = t.blockStatement([...statements, t.returnStatement(fn!.body)]);
+  };
+  // const locale = await getLocale();
   const declaration = t.variableDeclaration('const', [t.variableDeclarator(t.identifier('locale'), t.awaitExpression(t.callExpression(t.identifier('getLocale'), [])))]);
-  if (t.isBlockStatement(fn.body)) fn.body.body.unshift(declaration);
-  else fn.body = t.blockStatement([declaration, t.returnStatement(fn.body)]);
+  if (fromParams) {
+    // Next.js < 16.3: the locale comes from the route params, and setRequestLocale keeps the pages static.
+    const props = fn.params[0];
+    if (!t.isObjectPattern(props) || props.properties.some((item) => t.isRestElement(item) || (t.isIdentifier(item.key) && item.key.name === 'params'))) return null;
+    props.properties.push(t.objectProperty(t.identifier('params'), t.identifier('params'), false, true));
+    if (t.isTSTypeAnnotation(props.typeAnnotation)) {
+      props.typeAnnotation.typeAnnotation = t.tsIntersectionType([props.typeAnnotation.typeAnnotation, t.cloneNode((parse('type P = { params: Promise<{ locale: string }> }', { plugins: ['typescript'] }).program.body[0] as t.TSTypeAliasDeclaration).typeAnnotation, true, true)]);
+    }
+    prepend(parse('const { locale } = await params;\nif (!hasLocale(routing.locales, locale)) notFound();\nsetRequestLocale(locale);', { sourceType: 'module', allowAwaitOutsideFunction: true }).program.body.map((node) => t.cloneNode(node, true, true)));
+    addImport(ast, 'next-intl', 'hasLocale');
+    addImport(ast, 'next/navigation', 'notFound');
+  } else {
+    prepend([declaration]);
+  }
 
   addImport(ast, 'next-intl', 'NextIntlClientProvider');
-  addImport(ast, 'next-intl/server', 'getLocale');
+  addImport(ast, 'next-intl/server', fromParams ? 'setRequestLocale' : 'getLocale');
   addImport(ast, aliasImport(routingFile, loadAliases()) ?? relativeImport(newFile, routingFile).replace(/\.(t|j)sx?$/, ''), 'routing');
 
   // export function generateStaticParams() { return routing.locales.map((locale) => ({ locale })); }

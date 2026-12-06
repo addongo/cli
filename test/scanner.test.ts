@@ -582,3 +582,15 @@ describe('formats fixed to one language', () => {
     expect(fileOf(result, 'src/lib/format.ts')?.formats.map((item) => item.text)).toEqual(["locale = 'en-GB'", "new Intl.DateTimeFormat('en-US')"]);
   });
 });
+
+describe('texts that are not for users', () => {
+  it('keeps JSON-LD types, and does not report headers, prompts and ignored lines', () => {
+    project({
+      'src/app/[locale]/page.tsx': "export default function Page() { const data = { '@type': 'Product', description: 'A nice mug' }; return <p>{JSON.stringify(data)}</p>; }",
+      'src/app/api/route.ts': "const PROMPT = `You are an assistant.\\nBe brief.\n\n\nAnswer now.`;\nexport async function GET() {\n  // addongo-ignore\n  const a = { error: 'Not for users' };\n  return run({ prompt: PROMPT, a, b: { error: 'Shown to users' }, c: { 'Cache-Control': 'public, max-age=10' } });\n}",
+    });
+    const result = scan(['src/app/[locale]/page.tsx', 'src/app/api/route.ts']);
+    expect(Object.values(result.messages)).not.toContain('Product');
+    expect(fileOf(result, 'src/app/api/route.ts')?.leftovers.map((item) => item.text)).toEqual(['Shown to users']);
+  });
+});

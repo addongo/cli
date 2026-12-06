@@ -8,6 +8,7 @@ import { findMessagesDir, isLocale, listLocales, parseLocaleList, readRouting } 
 import { askChoice, askConfirm } from '../core/prompt';
 import { EngineName, ENGINES, getEngine, isEngineName } from '../translate/engines';
 import { needsTranslation, prepareMessage, PreparedMessage, sameTokens } from '../translate/icu';
+import { Lock, lockLocale, readLock, staleLeaves, writeLock } from '../translate/lock';
 import { buildLocale, collectLeaves, Leaf, missingLeaves, obsoleteCount, pathLabel } from '../translate/plan';
 
 export interface TranslateOptions {
@@ -27,6 +28,8 @@ interface TargetPlan {
   file: string;
   existing: JsonObject | undefined;
   leaves: Leaf[];
+  /** Translated keys whose source text changed (included in `leaves`). */
+  stale: Leaf[];
   prepared: Map<string, PreparedMessage>;
   /** Unique texts to send to the engine (identical texts are translated once). */
   texts: string[];
@@ -76,10 +79,11 @@ export function namesToKeep(source: JsonObject, extra?: string): string[] {
   return [...new Set([...detected, ...listed].filter(Boolean))];
 }
 
-async function planTarget(source: JsonObject, locale: string, dir: string, force: boolean, keep: string[]): Promise<TargetPlan> {
+async function planTarget(source: JsonObject, locale: string, dir: string, force: boolean, keep: string[], lock: Lock): Promise<TargetPlan> {
   const file = path.join(dir, `${locale}.json`);
   const existing = (await fs.pathExists(file)) ? await readJsonObject(file) : undefined;
-  const leaves = missingLeaves(source, existing, force);
+  const stale = force ? [] : staleLeaves(source, existing, lock[locale]);
+  const leaves = [...missingLeaves(source, existing, force), ...stale];
   const prepared = new Map<string, PreparedMessage>();
   const unique = new Set<string>();
 
@@ -95,6 +99,7 @@ async function planTarget(source: JsonObject, locale: string, dir: string, force
     file,
     existing,
     leaves,
+    stale,
     prepared,
     texts,
     chars: texts.reduce((sum, text) => sum + text.trim().length, 0),
@@ -148,12 +153,14 @@ export async function runTranslate(options: TranslateOptions): Promise<void> {
   log.title(`Translate ${fmt.path(`${relDir}/${from}.json`)} with ${engine.label.split(' (')[0]}`);
   const keep = namesToKeep(source, options.keep);
   if (keep.length) log.dim(`  Kept as written: ${keep.join(', ')}`);
+  const lock = await readLock(dir);
   const plans: TargetPlan[] = [];
-  for (const locale of targets) plans.push(await planTarget(source, locale, dir, Boolean(options.force), keep));
+  for (const locale of targets) plans.push(await planTarget(source, locale, dir, Boolean(options.force), keep, lock));
 
   for (const plan of plans) {
     const state = plan.existing ? '' : chalk.dim(' (new file)');
-    const extra = plan.obsolete ? chalk.dim(`, ${plan.obsolete} obsolete key(s) will be removed`) : '';
+    const outdated = plan.stale.length ? chalk.yellow(`, ${plan.stale.length} of them outdated (source text changed)`) : '';
+    const extra = outdated + (plan.obsolete ? chalk.dim(`, ${plan.obsolete} obsolete key(s) will be removed`) : '');
     log.info(`  ${chalk.bold(plan.locale.padEnd(6))} ${String(plan.leaves.length).padStart(5)} key(s) to translate, ${fmt.num(plan.chars)} characters${state}${extra}`);
   }
 
@@ -163,6 +170,10 @@ export async function runTranslate(options: TranslateOptions): Promise<void> {
 
   if (totalKeys === 0 && !pendingCleanup) {
     log.success('Everything is already translated.');
+    if (!options.dryRun) {
+      for (const plan of plans) lock[plan.locale] = lockLocale(source, plan.existing);
+      await writeLock(dir, lock);
+    }
     return;
   }
 
@@ -239,7 +250,13 @@ export async function runTranslate(options: TranslateOptions): Promise<void> {
     }
 
     const output = buildLocale(source, plan.existing, messages);
-    if (isPlainObject(output)) await writeJsonAtomic(plan.file, output);
+    if (isPlainObject(output)) {
+      await writeJsonAtomic(plan.file, output);
+      // What could not be retranslated stays outdated, so the next run retries it.
+      const pending = new Set(plan.stale.filter((leaf) => !messages.has(leaf.id)).map((leaf) => leaf.id));
+      lock[plan.locale] = lockLocale(source, output, lock[plan.locale], pending);
+      await writeLock(dir, lock);
+    }
     const relFile = path.relative(process.cwd(), plan.file);
 
     if (interrupted) {

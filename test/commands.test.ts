@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import { addLocalesToRouting, fixRouteTypes, patchNextConfig, runInit } from '../src/commands/init';
 import { testsImporting } from '../src/commands/scan';
+import { runStatus } from '../src/commands/status';
 import { namesToKeep, runTranslate } from '../src/commands/translate';
 import { TOKEN_PATTERN } from '../src/translate/icu';
 
@@ -48,10 +49,10 @@ describe('init', () => {
     expect(fs.readFileSync('src/proxy.ts', 'utf8')).toContain("from './i18n/routing'");
     expect(fs.existsSync('src/middleware.ts')).toBe(false);
     const layout = fs.readFileSync('src/app/[locale]/layout.tsx', 'utf8');
-    expect(layout).toContain("from '../../i18n/routing'");
-    expect(layout).not.toContain('<html'); // a root layout already exists
+    expect(layout).toMatch(/from ['"]..\/..\/i18n\/routing['"]/);
+    expect(layout).toContain('<html lang={locale}>'); // the root layout moved: one lang per language
     expect(layout).toContain('setRequestLocale(locale);'); // Next < 16.3
-    expect(fs.readFileSync('src/app/layout.tsx', 'utf8')).toContain('RootLayout');
+    expect(fs.existsSync('src/app/layout.tsx')).toBe(false);
     expect(fs.existsSync('src/app/[locale]/page.tsx')).toBe(true);
     expect(fs.existsSync('src/app/page.tsx')).toBe(false);
     const config = fs.readFileSync('next.config.ts', 'utf8');
@@ -146,6 +147,25 @@ describe('init', () => {
     expect(fs.readFileSync('next.config.ts', 'utf8')).toBe(config);
     expect(fs.readFileSync('src/i18n/routing.ts', 'utf8')).toContain("locales: ['en', 'fr', 'es']");
     expect(fs.existsSync('messages/es.json')).toBe(true);
+  });
+
+  it('imports of moved files follow them: aliases, the root layout and files outside app/', async () => {
+    fs.outputJsonSync('tsconfig.json', { compilerOptions: { paths: { '@/*': ['./src/*'] } } });
+    fs.outputFileSync('src/app/providers.tsx', 'export const Providers = ({ children }) => children;');
+    fs.outputFileSync('src/app/layout.tsx', "import { Providers } from './providers';\nimport './globals.css';\nexport default function RootLayout({ children }: { children: React.ReactNode }) { return <html lang=\"en\"><body><Providers>{children}</Providers></body></html>; }");
+    fs.outputFileSync('src/app/(login)/actions.ts', 'export const signOut = () => null;');
+    fs.outputFileSync('src/app/page.tsx', "import { signOut } from '@/app/(login)/actions';\nexport default function Page() { signOut(); return null; }");
+    fs.outputFileSync('src/components/menu.tsx', "import { signOut } from '../app/(login)/actions';\nimport { x } from '@/app/api/x';\nexport const Menu = () => signOut(x);");
+    fs.outputFileSync('src/app/api/x.ts', 'export const x = 1;');
+    await runInit({ locales: 'en,fr', yes: true, install: false });
+    expect(fs.readFileSync('src/app/[locale]/page.tsx', 'utf8')).toContain("'@/app/[locale]/(login)/actions'");
+    const menu = fs.readFileSync('src/components/menu.tsx', 'utf8');
+    expect(menu).toContain("'../app/[locale]/(login)/actions'");
+    expect(menu).toContain("'@/app/api/x'"); // API routes stay
+    const layout = fs.readFileSync('src/app/[locale]/layout.tsx', 'utf8');
+    expect(layout).toMatch(/['"].\/providers['"]/);
+    expect(layout).toMatch(/['"]..\/globals.css['"]/);
+    expect(layout).toContain('params: Promise<{');
   });
 
   it('dry run changes nothing', async () => {
@@ -283,6 +303,19 @@ describe('translate', () => {
     expect(batches[1].body.source_lang).toBe('en');
     expect(batches[1].body.target_lang).toBe('pt'); // the model wants base languages
     expect(new Set(batches[1].body.texts).size).toBe(batches[1].body.texts!.length); // "Welcome" sent once
+  });
+
+  it('retranslates a text whose source changed, and status --check fails until then', async () => {
+    mockApi();
+    await runTranslate({ from: 'en', to: 'fr', yes: true });
+    const source = fs.readJsonSync('messages/en.json');
+    source.Nav.home = 'Start page';
+    fs.writeJsonSync('messages/en.json', source);
+    await expect(runStatus({ from: 'en', check: true })).rejects.toThrow('1 outdated');
+    await runTranslate({ from: 'en', to: 'fr', yes: true });
+    expect(fs.readJsonSync('messages/fr.json').Nav.home).toBe('[fr] Start page');
+    expect(fs.readJsonSync('messages/fr.json').Home.title).toBe('Bienvenue');
+    await runStatus({ from: 'en', check: true });
   });
 
   it('does nothing when everything is translated', async () => {

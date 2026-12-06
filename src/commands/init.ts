@@ -19,7 +19,7 @@ import {
 import { askConfirm, askText } from '../core/prompt';
 import { convertRootLayout } from '../init/layout';
 import { localizeNavigation, usesTypedRoutes } from '../init/navigation';
-import { aliasImport, listSourceFiles, loadAliases } from '../scan/resolve';
+import { aliasImport, listSourceFiles, loadAliases, PathAliases } from '../scan/resolve';
 
 export interface InitOptions {
   locales?: string;
@@ -296,7 +296,44 @@ function listFiles(target: string): string[] {
   return fs.readdirSync(target).flatMap((name) => listFiles(path.join(target, name)));
 }
 
-/** Moves app/<name> entries into app/[locale]/ and fixes their relative imports. */
+/** Any import, dynamic import, require or test mock: prefix, quote, specifier. */
+const ANY_SPECIFIER = /(\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+|\b[mM]ock\s*\(\s*)(['"])([^'"\n]+)\2/g;
+
+/** Path an alias such as "@/app/(login)/actions" stands for (the file may have moved already), or null. */
+function aliasTarget(specifier: string, aliases: PathAliases): string | null {
+  for (const [alias, [first]] of Object.entries(aliases.paths)) {
+    if (!alias.endsWith('/*') || !first?.endsWith('/*') || !specifier.startsWith(alias.slice(0, -1))) continue;
+    return path.resolve(aliases.baseUrl, first.slice(0, -1), specifier.slice(alias.length - 1));
+  }
+  return null;
+}
+
+/** Imports of moved files follow them: "@/app/login/actions" → "@/app/[locale]/login/actions", also from files outside app/. */
+export function fixImportsOfMoved(source: string, file: string, appDir: string, aliases: PathAliases, isMoved: (absolute: string) => boolean): string {
+  return source.replace(ANY_SPECIFIER, (match, prefix: string, quote: string, specifier: string) => {
+    const relative = specifier.startsWith('.');
+    const target = relative ? path.resolve(path.dirname(file), specifier) : aliasTarget(specifier, aliases);
+    if (!target || !isMoved(target)) return match;
+    const tail = path.relative(appDir, target).replace(/\\/g, '/');
+    if (relative) {
+      const updated = path.relative(path.dirname(file), path.join(appDir, '[locale]', tail)).replace(/\\/g, '/');
+      return `${prefix}${quote}${updated.startsWith('.') ? updated : `./${updated}`}${quote}`;
+    }
+    const updated = specifier.endsWith(tail) ? `${specifier.slice(0, -tail.length)}[locale]/${tail}` : null;
+    return updated ? `${prefix}${quote}${updated}${quote}` : match;
+  });
+}
+
+const SKIPPED_FOLDERS = /^(node_modules|dist|build|out|coverage|\..*)$/;
+function projectFiles(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return SKIPPED_FOLDERS.test(entry.name) ? [] : projectFiles(full);
+    return /\.(tsx?|jsx?|mdx?|mjs|cjs)$/.test(entry.name) ? [full] : [];
+  });
+}
+
+/** Moves app/<name> entries into app/[locale]/ and fixes the imports, theirs and those that point to them. */
 async function moveRoutes(appDir: string, localeDir: string, names: string[]): Promise<void> {
   const moved = names.map((name) => path.join(appDir, name));
   // "./foo" points to a moved entry when it is that entry, inside it, or the extensionless name of a moved file.
@@ -312,6 +349,12 @@ async function moveRoutes(appDir: string, localeDir: string, names: string[]): P
       const updated = fixRouteTypes(fixRelativeImports(source, oldFile, newFile, isMoved));
       if (updated !== source) await fs.writeFile(newFile, updated, 'utf8');
     }
+  }
+  const aliases = loadAliases();
+  for (const file of projectFiles(process.cwd())) {
+    const source = await fs.readFile(file, 'utf8');
+    const updated = fixImportsOfMoved(source, file, appDir, aliases, isMoved);
+    if (updated !== source) await fs.writeFile(file, updated, 'utf8');
   }
 }
 
@@ -391,7 +434,7 @@ export async function runInit(options: InitOptions): Promise<void> {
     if (content.includes('next-intl')) actions.push({ file: existingProxy, status: 'skip', note: 'already uses next-intl' });
     else {
       actions.push({ file: existingProxy, status: 'manual' });
-      todo.push(`${rel(existingProxy)}: add next-intl's createMiddleware(routing) to your existing ${path.basename(existingProxy)}`);
+      todo.push(`${rel(existingProxy)}: add next-intl's createMiddleware(routing) to your existing ${path.basename(existingProxy)}. If it protects pages, its paths must accept a language: /dashboard is now also /${locales.find((item) => item !== defaultLocale) ?? defaultLocale}/dashboard, which a check on "/dashboard" lets through`);
     }
   } else {
     createIfMissing(proxyFile, () => templates.proxy(importPath(proxyFile, routingFile)));
@@ -400,9 +443,9 @@ export async function runInit(options: InitOptions): Promise<void> {
   // Layout and pages
   if (fs.existsSync(localeLayout)) {
     actions.push({ file: localeLayout, status: 'skip', note: 'already exists' });
-  } else if (useRootParams && rootLayout) {
-    // With next/root-params, app/[locale]/layout.tsx must be the root layout: move the existing one.
-    const converted = convertRootLayout(fs.readFileSync(rootLayout, 'utf8'), rootLayout, localeLayout, routingFile);
+  } else if (rootLayout && (useRootParams || (firstSetup && convertRootLayout(fs.readFileSync(rootLayout, 'utf8'), rootLayout, localeLayout, routingFile, true)))) {
+    // app/[locale]/layout.tsx becomes the root layout, so each language gets its own <html lang>.
+    const converted = convertRootLayout(fs.readFileSync(rootLayout, 'utf8'), rootLayout, localeLayout, routingFile, !useRootParams);
     if (converted) {
       actions.push({
         file: localeLayout,

@@ -8,6 +8,12 @@ npx addongo scan src/app              # move texts into messages/en.json
 npx addongo translate                 # fill messages/fr.json and messages/es.json
 ```
 
+Not sure your site needs it? Check any live site first, whatever it is built with:
+
+```bash
+npx addongo check example.com         # wrong lang, missing hreflang, texts left untranslated…
+```
+
 Free and open source (MIT). Requirements: Node.js 20 or newer, a Next.js project using the App Router.
 
 ## Why not just ask your coding assistant?
@@ -48,8 +54,8 @@ Creates what is missing and **never overwrites an existing file**:
 
 - `i18n/routing.ts`, `i18n/request.ts`, `i18n/navigation.ts` (in `src/` when your app uses it)
 - `proxy.ts` (`middleware.ts` before Next.js 16)
-- `app/[locale]/layout.tsx` — with Next.js 16.3+, your existing root layout is moved there (fonts, CSS and metadata kept) and the locale is read with `next/root-params`, so pages stay statically rendered, including with `cacheComponents`
-- moves your pages into `app/[locale]/` and fixes their relative imports (API routes, icons, `robots`, `sitemap` stay in place)
+- `app/[locale]/layout.tsx` — your existing root layout is moved there (fonts, CSS and metadata kept), so each language has its own `<html lang>`. With Next.js 16.3+ the locale is read with `next/root-params`, so pages stay statically rendered, including with `cacheComponents`
+- moves your pages into `app/[locale]/` and fixes the imports, theirs and those that point to them (API routes, icons, `robots`, `sitemap` stay in place)
 - adds the next-intl plugin to `next.config`
 - makes navigation locale-aware: `next/link`, `usePathname` and `useRouter` now come from `i18n/navigation`, so links keep the language and active links still work; with `typedRoutes`, `Route` from `next` becomes the `Pathname` type of that module
 - `messages/<locale>.json` for each language
@@ -111,7 +117,7 @@ What is translated:
 
 What is left untouched: dynamic values (`{user.name}`), values the code compares or stores (`status === 'active'`, `useState('All')` when compared), CSS classes, URLs, ids, e-mails, API calls, storage keys, `<code>`/`<pre>`/`<abbr>`, and the language names of a language picker (`<option value="fr">Français</option>`).
 
-**Nothing is skipped silently**: the scan ends with the list of texts it could not translate automatically, with file, line and what to do (for example a zod schema at module level or a class component). `--strict` makes the command fail while such texts remain; in CI, `addongo scan --strict --dry-run` also fails while texts are not extracted yet.
+**Nothing is skipped silently**: the scan ends with the list of texts it could not translate automatically, with file, line and what to do (for example a zod schema at module level or a class component). `--strict` makes the command fail while such texts remain; in CI, `addongo scan --strict --dry-run` also fails while texts are not extracted yet. For a reported text that is not meant for users, add a `// addongo-ignore` comment on its line or the line above, or `// addongo-ignore-file` in the file. Strings written over four lines or more (AI prompts, scripts) are not reported.
 
 Other details:
 
@@ -139,7 +145,9 @@ addongo translate --engine deepl     # with your own DeepL key
 addongo translate --dry-run          # what would be translated, and the characters needed
 ```
 
-- Only **missing keys** are translated, so running it after each `scan` costs only the new texts. `--force` retranslates everything.
+- Only **missing keys** are translated, so running it after each `scan` costs only the new texts.
+- **Outdated translations are found**: when you edit a text in the source language, its translations are redone, unless you updated them yourself. `messages/.addongo.json` remembers which text each translation was made from: commit it.
+- `--force` retranslates everything.
 - Target files follow the structure and key order of the source; keys removed from the source are removed.
 - `{variables}`, plurals (`{count, plural, one {# item} other {# items}}`, whose branches are translated) and tags (`<b>…</b>`) are kept intact. A translation whose placeholders were damaged is never written.
 - **Names stay as written**: the site, brand, company and people names found in the messages (`name`, `siteName`, `author`… keys) are never sent to the engine, even inside a sentence. Add others with `--keep "Northwind,Acme"` or `TRANSLATION_KEEP`.
@@ -157,11 +165,20 @@ addongo translate --dry-run          # what would be translated, and the charact
 | `--dir <folder>` | messages folder |
 | `--dry-run` / `-y, --yes` | preview / no confirmation |
 
+### `check` — audit a live site
+
+```bash
+addongo check example.com            # the page and its other languages
+addongo check https://preview.example.com --strict   # exit code 1 on errors (CI)
+```
+
+Works on any website. Reads one page per language as a crawler does, without running JavaScript, and reports a wrong or missing `<html lang>`, missing, relative or invalid `hreflang` tags, a canonical that points to another language, titles and sentences left in the first language, and pages with almost no text in the HTML. Languages are found through `hreflang` tags or `/fr`-style links.
+
 ### `status` — check progress
 
 ```bash
 addongo status          # API key, characters left, progress per language
-addongo status --check  # exit code 1 if translations are missing (CI)
+addongo status --check  # exit code 1 if translations are missing or outdated (CI)
 ```
 
 ## Configuration

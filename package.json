@@ -1,6 +1,6 @@
 {
   "name": "addongo",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Make your Next.js app multilingual: set up next-intl, move hard-coded texts into messages, translate the missing keys with DeepL, OpenAI, a local Ollama model or Addongo.",
   "license": "MIT",
   "author": "Addongo (https://addongo.com)",
